@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Deteksi Embrio Telur Ayam (Real-time)</title>
+  <meta charset="utf-8">
+  <style>
+      body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 20px; background-color: #f4f7f6; color: #333; }
+      h1, h2 { color: #2c3e50; }
+      .container { display: flex; flex-wrap: wrap; gap: 30px; margin-top: 20px; justify-content: center; }
+      .controls, .image-display { background-color: #ffffff; padding: 25px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); }
+      .controls { width: 350px; min-width: 300px; }
+      .image-display { flex-grow: 1; min-width: 400px; text-align: center; }
+      label { display: block; margin-top: 15px; margin-bottom: 5px; font-weight: bold; color: #34495e; }
+      input[type="number"], input[type="range"] {
+          width: calc(100% - 20px);
+          padding: 10px;
+          margin-top: 5px;
+          border: 1px solid #ccc;
+          border-radius: 4px;
+          box-sizing: border-box;
+      }
+      .camera-controls button {
+          margin-top: 10px;
+          padding: 10px 20px;
+          background-color: #007bff;
+          color: white;
+          border: none;
+          border-radius: 5px;
+          cursor: pointer;
+          font-size: 14px;
+          transition: background-color 0.3s ease;
+          width: auto;
+          display: inline-block;
+          margin-right: 10px;
+      }
+      .camera-controls button:hover { background-color: #0056b3; }
+      .camera-controls button:disabled { background-color: #cccccc; cursor: not-allowed; }
+
+      #captureButton {
+          background-color: #28a745;
+          margin-top: 25px;
+          padding: 12px 25px;
+          width: 100%;
+          font-size: 16px;
+      }
+      #captureButton:hover { background-color: #218838; }
+
+      #videoElement {
+          width: 100%;
+          max-width: 400px; /* Batasi lebar video agar tidak terlalu besar */
+          height: auto;
+          border: 1px solid #ddd;
+          margin-top: 10px;
+          background-color: #000;
+          transform: scaleX(-1); /* Membalik video secara horizontal agar terlihat seperti cermin */
+          -webkit-transform: scaleX(-1);
+          -moz-transform: scaleX(-1);
+      }
+      #cameraCanvas { display: none; } /* Canvas untuk mengambil snapshot, tidak perlu ditampilkan */
+
+      .intermediate-image-wrapper {
+          text-align: center;
+          margin: 10px;
+          border: 1px solid #eee;
+          padding: 5px;
+          border-radius: 4px;
+          box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+      }
+      .intermediate-image-wrapper img {
+          max-width: 250px; /* Batasi ukuran gambar menengah */
+          height: auto;
+          display: block;
+          margin: 0 auto;
+      }
+      .intermediate-image-wrapper p {
+          font-size: 0.9em;
+          font-weight: bold;
+          color: #555;
+          margin-top: 5px;
+      }
+      #detectionStatus {
+          margin-top: 15px;
+          font-weight: bold;
+          font-size: 1.2em;
+          padding: 10px 15px;
+          border-radius: 5px;
+          transition: all 0.3s ease;
+          color: #34495e;
+          background-color: transparent;
+          border: 1px solid transparent;
+      }
+      #detectionStatus.detected-true {
+          color: #155724;
+          background-color: #d4edda;
+          border-color: #c3e6cb;
+      }
+      #detectionStatus.detected-false {
+          color: #721c24;
+          background-color: #f8d7da;
+          border-color: #f5c6cb;
+      }
+
+      .param-group { margin-bottom: 20px; border-bottom: 1px solid #eee; padding-bottom: 15px; }
+      .param-group:last-child { border-bottom: none; }
+      .loading-message { color: #007bff; font-style: italic; margin-top: 10px; }
+      .error-message { color: #dc3545; font-weight: bold; margin-top: 10px; }
+      #intermediateImagesContainer {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: 15px;
+          margin-top: 20px;
+      }
+  </style>
+</head>
+<body>
+  <h1>Aplikasi Deteksi Embrio Telur Ayam</h1>
+
+  <div class="container">
+      <div class="controls">
+          <h2>1. Ambil Gambar (Real-time)</h2>
+          <div class="camera-controls">
+              <button id="startCameraButton">Mulai Kamera</button>
+              <button id="stopCameraButton" disabled>Hentikan Kamera</button>
+          </div>
+          <video id="videoElement" autoplay playsinline></video>
+          <canvas id="cameraCanvas"></canvas> <!-- Canvas tersembunyi untuk mengambil snapshot -->
+
+          <h2>2. Sesuaikan Parameter</h2>
+
+          <div class="param-group">
+              <label for="blurKernelSize">BLUR_KERNEL_SIZE (Ganjil):</label>
+              <input type="number" id="blurKernelSize" value="7" min="1" step="2">
+          </div>
+
+          <div class="param-group">
+              <label for="claheClipLimit">CLAHE_CLIP_LIMIT:</label>
+              <input type="number" id="claheClipLimit" value="5.0" step="0.1" min="0.1">
+
+              <label>CLAHE_TILE_GRID_SIZE (W x H):</label>
+              <input type="number" id="claheTileGridSizeX" value="8" min="1">
+              <input type="number" id="claheTileGridSizeY" value="8" min="1">
+          </div>
+
+          <div class="param-group">
+              <label for="adaptiveThreshBlockSize">ADAPTIVE_THRESH_BLOCK_SIZE (Ganjil):</label>
+              <input type="number" id="adaptiveThreshBlockSize" value="11" min="3" step="2">
+              <label for="adaptiveThreshC">ADAPTIVE_THRESH_C:</label>
+              <input type="number" id="adaptiveThreshC" value="2" step="1">
+          </div>
+
+          <div class="param-group">
+              <label for="minEmbryoArea">MIN_EMBRYO_AREA:</label>
+              <input type="number" id="minEmbryoArea" value="20" min="0">
+              <label for="maxEmbryoArea">MAX_EMBRYO_AREA:</label>
+              <input type="number" id="maxEmbryoArea" value="10000" min="1">
+              <label for="minEmbryoCircularity">MIN_EMBRYO_CIRCULARITY:</label>
+              <input type="number" id="minEmbryoCircularity" value="0.4" step="0.01" min="0" max="1">
+          </div>
+
+          <button id="captureButton" onclick="captureAndProcessImage()" disabled>3. Ambil & Proses Gambar</button>
+      </div>
+
+      <div class="image-display">
+          <h2>Hasil Deteksi</h2>
+          <div id="loadingStatus" class="loading-message">Memuat Pyodide dan paket (ini mungkin memakan waktu)...</div>
+          <div id="detectionStatus">Status: Menunggu kamera dimulai atau gambar diambil.</div>
+          <div id="intermediateImagesContainer">
+              <!-- Gambar-gambar menengah akan ditampilkan di sini -->
+          </div>
+          <div id="errorMessage" class="error-message" style="display: none;"></div>
+      </div>
+  </div>
+
+  <!-- Memuat Pyodide -->
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.js"></script>
+  <script>
+      let pyodide; // Variabel global untuk Pyodide
+      let pyodideReadyPromise; // Promise untuk melacak status pemuatan Pyodide
+      let videoStream; // Untuk menyimpan stream kamera
+
+      async function loadPyodideAndPackages() {
+          const loadingStatus = document.getElementById('loadingStatus');
+          loadingStatus.innerText = "Memuat Pyodide dan paket (ini mungkin memakan waktu)...";
+          loadingStatus.style.display = 'block';
+
+          try {
+              pyodide = await loadPyodide();
+              await pyodide.loadPackage(['opencv-python', 'numpy']);
+              console.log("Pyodide dan paket berhasil dimuat.");
+              loadingStatus.innerText = "Pyodide siap. Mulai kamera untuk mengambil gambar.";
+              loadingStatus.style.color = '#28a745'; // Warna hijau untuk siap
+          } catch (error) {
+              console.error("Gagal memuat Pyodide atau paket:", error);
+              loadingStatus.innerText = "Error: Gagal memuat Pyodide. Periksa koneksi internet Anda.";
+              loadingStatus.style.color = '#dc3545'; // Warna merah untuk error
+              document.getElementById('errorMessage').innerText = "Error: Gagal memuat Pyodide. Silakan coba lagi.";
+              document.getElementById('errorMessage').style.display = 'block';
+          }
+      }
+
+      // Jalankan pemuatan Pyodide saat halaman dimuat
+      pyodideReadyPromise = loadPyodideAndPackages();
+
+      const videoElement = document.getElementById('videoElement');
+      const startCameraButton = document.getElementById('startCameraButton');
+      const stopCameraButton = document.getElementById('stopCameraButton');
+      const cameraCanvas = document.getElementById('cameraCanvas');
+      const captureButton = document.getElementById('captureButton');
+
+      // Fungsi untuk memulai kamera
+      async function startCamera() {
+          try {
+              // Coba gunakan kamera belakang (environment)
+              videoStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+              videoElement.srcObject = videoStream;
+              startCameraButton.disabled = true;
+              stopCameraButton.disabled = false;
+              captureButton.disabled = false; // Aktifkan tombol capture setelah kamera dimulai
+              document.getElementById('detectionStatus').innerText = "Status: Kamera aktif. Ambil gambar untuk diproses.";
+          } catch (err) {
+              console.error("Error mengakses kamera belakang: ", err);
+              // Jika kamera belakang gagal, coba kamera depan (user)
+              try {
+                  videoStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+                  videoElement.srcObject = videoStream;
+                  startCameraButton.disabled = true;
+                  stopCameraButton.disabled = false;
+                  captureButton.disabled = false;
+                  document.getElementById('detectionStatus').innerText = "Status: Kamera depan aktif. Ambil gambar untuk diproses.";
+                  // Hapus transform scaleX(-1) jika menggunakan kamera depan
+                  videoElement.style.transform = 'none';
+                  videoElement.style.webkitTransform = 'none';
+                  videoElement.style.mozTransform = 'none';
+              } catch (err2) {
+                  console.error("Error mengakses kamera: ", err2);
+                  alert("Gagal mengakses kamera. Pastikan Anda memberikan izin dan tidak ada aplikasi lain yang menggunakannya.");
+                  document.getElementById('errorMessage').innerText = "Error kamera: " + err2.message;
+                  document.getElementById('errorMessage').style.display = 'block';
+              }
+          }
+      }
+
+      // Fungsi untuk menghentikan kamera
+      function stopCamera() {
+          if (videoStream) {
+              videoStream.getTracks().forEach(track => track.stop());
+              videoElement.srcObject = null;
+              startCameraButton.disabled = false;
+              stopCameraButton.disabled = true;
+              captureButton.disabled = true; // Nonaktifkan tombol capture saat kamera berhenti
+              document.getElementById('detectionStatus').innerText = "Status: Kamera nonaktif. Mulai kamera untuk mengambil gambar.";
+              // Kembalikan transform scaleX(-1) jika kamera berhenti (untuk persiapan kamera belakang lagi)
+              videoElement.style.transform = 'scaleX(-1)';
+              videoElement.style.webkitTransform = 'scaleX(-1)';
+              videoElement.style.mozTransform = 'scaleX(-1)';
+          }
+      }
+
+      // Event Listeners untuk tombol kamera
+      startCameraButton.addEventListener('click', startCamera);
+      stopCameraButton.addEventListener('click', stopCamera);
+
+      // Fungsi untuk mengambil snapshot dan memprosesnya
+      async function captureAndProcessImage() {
+          const detectionStatus = document.getElementById('detectionStatus');
+          const errorMessage = document.getElementById('errorMessage');
+          const intermediateImagesContainer = document.getElementById('intermediateImagesContainer');
+
+          errorMessage.style.display = 'none';
+          intermediateImagesContainer.innerHTML = '';
+
+          detectionStatus.classList.remove('detected-true', 'detected-false');
+          detectionStatus.innerText = "Status: Mengambil & Memproses gambar...";
+
+          try {
+              await pyodideReadyPromise;
+
+              if (!pyodide) {
+                  throw new Error("Pyodide belum dimuat. Silakan tunggu atau refresh halaman.");
+              }
+              if (!videoStream || videoElement.paused) {
+                  alert("Kamera belum aktif. Silakan mulai kamera terlebih dahulu.");
+                  detectionStatus.innerText = "Status: Kamera belum aktif.";
+                  return;
+              }
+
+              // Ambil snapshot dari video ke canvas
+              cameraCanvas.width = videoElement.videoWidth;
+              cameraCanvas.height = videoElement.videoHeight;
+              const context = cameraCanvas.getContext('2d');
+              // Gambar video ke canvas. Jika videoElement dibalik (transform: scaleX(-1)),
+              // maka gambar di canvas juga perlu dibalik agar tidak terbalik dua kali.
+              // Atau, jika kamera depan, tidak perlu dibalik.
+              // Untuk menyederhanakan, kita asumsikan videoElement.srcObject.getVideoTracks()[0].getSettings().facingMode
+              // bisa diandalkan.
+              const track = videoElement.srcObject.getVideoTracks()[0];
+              const settings = track.getSettings();
+              const isFrontCamera = settings.facingMode === 'user';
+
+              if (isFrontCamera) {
+                  // Jika kamera depan, gambar langsung
+                  context.drawImage(videoElement, 0, 0, cameraCanvas.width, cameraCanvas.height);
+              } else {
+                  // Jika kamera belakang (atau tidak diketahui), gambar terbalik agar output tidak terbalik
+                  context.translate(cameraCanvas.width, 0);
+                  context.scale(-1, 1);
+                  context.drawImage(videoElement, 0, 0, cameraCanvas.width, cameraCanvas.height);
+                  context.setTransform(1, 0, 0, 1, 0, 0); // Reset transform
+              }
+
+
+              // Konversi gambar dari canvas ke Base64 Data URL
+              const image_data_url = cameraCanvas.toDataURL('image/png');
+              const image_data_b64 = image_data_url.split(',')[1];
+
+              // Baca parameter dari input HTML
+              const params = {
+                  'BLUR_KERNEL_SIZE': parseInt(document.getElementById('blurKernelSize').value),
+                  'CLAHE_CLIP_LIMIT': parseFloat(document.getElementById('claheClipLimit').value),
+                  'CLAHE_TILE_GRID_SIZE': [parseInt(document.getElementById('claheTileGridSizeX').value), parseInt(document.getElementById('claheTileGridSizeY').value)],
+                  'ADAPTIVE_THRESH_BLOCK_SIZE': parseInt(document.getElementById('adaptiveThreshBlockSize').value),
+                  'ADAPTIVE_THRESH_C': parseInt(document.getElementById('adaptiveThreshC').value),
+                  'MIN_EMBRYO_AREA': parseInt(document.getElementById('minEmbryoArea').value),
+                  'MAX_EMBRYO_AREA': parseInt(document.getElementById('maxEmbryoArea').value),
+                  'MIN_EMBRYO_CIRCULARITY': parseFloat(document.getElementById('minEmbryoCircularity').value),
+              };
+
+              // Validasi parameter ganjil
+              if (params['BLUR_KERNEL_SIZE'] % 2 === 0) {
+                  alert("BLUR_KERNEL_SIZE harus bilangan ganjil.");
+                  detectionStatus.innerText = "Status: Kesalahan parameter.";
+                  return;
+              }
+              if (params['ADAPTIVE_THRESH_BLOCK_SIZE'] % 2 === 0) {
+                  alert("ADAPTIVE_THRESH_BLOCK_SIZE harus bilangan ganjil.");
+                  detectionStatus.innerText = "Status: Kesalahan parameter.";
+                  return;
+              }
+
+              // Konversi objek parameter ke string JSON untuk Python
+              const paramsJson = JSON.stringify(params);
+
+              try {
+                  const pythonCode = `
+                      import json
+                      import js
+                      import cv2
+                      import numpy as np
+                      import base64
+                      from io import BytesIO
+
+                      def img_to_base64_data_url(img, is_gray=False):
+                          if img is None:
+                              return ""
+                          if is_gray or len(img.shape) == 2:
+                              img_bgr = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+                          else:
+                              img_bgr = img
+                          is_success, buffer = cv2.imencode(".png", img_bgr)
+                          io_buf = BytesIO(buffer)
+                          encoded_img_b64 = base64.b64encode(io_buf.getvalue()).decode('ascii')
+                          return f"data:image/png;base64,{encoded_img_b64}"
+
+                      def process_single_image_pyodide(img, params):
+                          if img is None:
+                              return False, {}, []
+
+                          original_img = img.copy()
+
+                          gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                          blurred = cv2.GaussianBlur(gray, (params['BLUR_KERNEL_SIZE'], params['BLUR_KERNEL_SIZE']), 0)
+
+                          clahe = cv2.createCLAHE(clipLimit=params['CLAHE_CLIP_LIMIT'], tileGridSize=tuple(params['CLAHE_TILE_GRID_SIZE']))
+                          contrasted = clahe.apply(blurred)
+
+                          thresh = cv2.adaptiveThreshold(contrasted, 255,
+                                                         cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                                         cv2.THRESH_BINARY_INV,
+                                                         params['ADAPTIVE_THRESH_BLOCK_SIZE'],
+                                                         params['ADAPTIVE_THRESH_C'])
+
+                          kernel_morph = np.ones((3,3), np.uint8)
+                          closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel_morph, iterations=2)
+
+                          contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+                          embryo_detected_in_image = False
+                          embryo_contours = []
+                          detection_info = []
+
+                          for contour in contours:
+                              area = cv2.contourArea(contour)
+                              perimeter = cv2.arcLength(contour, True)
+
+                              if params['MIN_EMBRYO_AREA'] < area < params['MAX_EMBRYO_AREA']:
+                                  circularity = (4 * np.pi * area / (perimeter * perimeter)) if perimeter > 0 else 0
+                                  if circularity > params['MIN_EMBRYO_CIRCULARITY']:
+                                      embryo_detected_in_image = True
+                                      embryo_contours.append(contour)
+                                      detection_info.append(f"Area: {area:.0f}, Circ: {circularity:.2f}")
+
+                          output_img = original_img.copy()
+                          if embryo_detected_in_image:
+                              cv2.drawContours(output_img, embryo_contours, -1, (0, 255, 0), 2)
+                              for i, info in enumerate(detection_info):
+                                  cv2.putText(output_img, info, (10, 30 + i * 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+                          else:
+                              cv2.putText(output_img, "Embrio Tidak Terdeteksi", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+
+                          vis_images_b64 = {
+                              "1. Original": img_to_base64_data_url(original_img),
+                              "2. Grayscale": img_to_base64_data_url(gray, is_gray=True),
+                              "3. Blurred": img_to_base64_data_url(blurred, is_gray=True),
+                              "4. Contrasted (CLAHE)": img_to_base64_data_url(contrasted, is_gray=True),
+                              "5. Thresholded (Adaptive)": img_to_base64_data_url(thresh, is_gray=True),
+                              "6. Morphological Close": img_to_base64_data_url(closed, is_gray=True),
+                              "7. Final Detection": img_to_base64_data_url(output_img)
+                          }
+
+                          return embryo_detected_in_image, vis_images_b64, detection_info
+
+                      def process_and_display_pyodide_main(image_data_b64, params_json):
+                          img_bytes = base64.b64decode(image_data_b64)
+                          nparr = np.frombuffer(img_bytes, np.uint8)
+                          img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+
+                          params = json.loads(params_json)
+
+                          detected, vis_images_b64, detection_info = process_single_image_pyodide(img, params)
+
+                          js.document.getElementById('intermediateImagesContainer').innerHTML = '';
+
+                          for title, data_url in vis_images_b64.items():
+                              wrapper = js.document.createElement('div')
+                              wrapper.className = 'intermediate-image-wrapper'
+
+                              img_element = js.document.createElement('img')
+                              img_element.src = data_url
+                              img_element.alt = title
+
+                              p_element = js.document.createElement('p')
+                              p_element.innerText = title
+
+                              wrapper.appendChild(img_element)
+                              wrapper.appendChild(p_element)
+                              js.document.getElementById('intermediateImagesContainer').appendChild(wrapper)
+
+                          detectionStatusElement = js.document.getElementById('detectionStatus')
+                          detectionStatusElement.classList.remove('detected-true', 'detected-false')
+
+                          if detected:
+                              detectionStatusElement.innerText = "Status: Embrio Terdeteksi! (" + ", ".join(detection_info) + ")"
+                              detectionStatusElement.classList.add('detected-true')
+                          else:
+                              detectionStatusElement.innerText = "Status: Embrio Tidak Terdeteksi"
+                              detectionStatusElement.classList.add('detected-false')
+
+                      js.process_and_display_pyodide_main = process_and_display_pyodide_main
+                  `;
+                  await pyodide.runPythonAsync(pythonCode);
+                  await pyodide.globals.get('process_and_display_pyodide_main')(image_data_b64, paramsJson);
+                  console.log("Pemrosesan selesai.");
+              } catch (error) {
+                  console.error("Terjadi kesalahan saat menjalankan kode Python Pyodide:", error);
+                  detectionStatus.innerText = "Status: Terjadi kesalahan saat memproses gambar.";
+                  errorMessage.innerText = "Error Python: " + error.message;
+                  errorMessage.style.display = 'block';
+              }
+          } catch (error) {
+              console.error("Terjadi kesalahan di JavaScript:", error);
+              detectionStatus.innerText = "Status: Terjadi kesalahan.";
+              errorMessage.innerText = "Error JavaScript: " + error.message;
+              errorMessage.style.display = 'block';
+          }
+      }
+  </script>
+</body>
+</html>
